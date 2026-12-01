@@ -231,7 +231,14 @@ export function calcularDia(e: EntradaDia): ResumoDia {
       // RF-87: só os dias anteriores e o próprio dia decidem; marcações de dias futuros não mudam este dia.
       const antes = [...datasMarcadas].filter((d) => d < e.data).length;
       const ate = antes + (marcado ? 1 : 0);
-      if (antes >= v.meta) r.entraNoPercentual = false; // meta já batida antes deste dia: sai da conta
+      if (antes >= v.meta) {
+        r.entraNoPercentual = false; // meta já batida antes deste dia: sai da conta
+      } else if (!marcado) {
+        // RF-88: não feito hoje e ainda sobra folga para bater a meta nos dias seguintes: não é falha, sai da conta.
+        const faltam = v.meta - antes;
+        const diasDepois = semana.filter((d) => d > e.data && estaProgramado(h, d)).length;
+        if (diasDepois >= faltam) r.entraNoPercentual = false;
+      }
       if (ate > v.meta) r.alemDaMeta = ate - v.meta; // auréola e "+N além da meta" (não conta em metasSuperadas)
     }
     return r;

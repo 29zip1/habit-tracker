@@ -100,7 +100,7 @@ describe('RF-C2 · percentual do dia', () => {
 
   it('RF-C11: todos os tipos entram no percentual por padrão', () => {
     const med = habito({ tipo: 'conclusao' });
-    const treino = habito({ tipo: 'semanal', meta: 5 });
+    const treino = habito({ tipo: 'semanal', meta: 7 }) /* RF-88: sem folga, entra com 0 */;
     const kcal = habito({ tipo: 'limite', meta: 1500, blocos: [300] });
     const r = calcularDia(entrada({ habitos: [med, treino, kcal], marcacoes: [marca(med, HOJE)] }));
     expect(r.totalNoPercentual).toBe(3);
@@ -112,7 +112,7 @@ describe('RF-C2 · percentual do dia', () => {
     const agua = habito({ tipo: 'quantidade', meta: 2000 });
     const outros = [
       habito({ tipo: 'conclusao' }),
-      habito({ tipo: 'semanal', meta: 5 }),
+      habito({ tipo: 'semanal', meta: 7 }) /* RF-88: sem folga, entra com 0 */,
       habito({ tipo: 'quantidade', meta: 30 }),
       habito({ tipo: 'limite', meta: 1500 }),
     ];
@@ -124,7 +124,7 @@ describe('RF-C2 · percentual do dia', () => {
     const kcal = habito({ tipo: 'limite', meta: 1500 });
     const outros = [
       habito({ tipo: 'conclusao' }),
-      habito({ tipo: 'semanal', meta: 5 }),
+      habito({ tipo: 'semanal', meta: 7 }) /* RF-88: sem folga, entra com 0 */,
       habito({ tipo: 'quantidade', meta: 30 }),
       habito({ tipo: 'quantidade', meta: 2000 }),
     ];
@@ -297,7 +297,8 @@ describe('RF-C5 e RF-C9 · semanal', () => {
   it('T-C9d: semanal ligado no percentual vale 1 se marcado hoje e 0 se não', () => {
     const treino = habito({ tipo: 'semanal', meta: 5, entra: true });
     expect(calcularDia(entrada({ habitos: [treino], marcacoes: [marca(treino, HOJE)] })).percentual).toBe(100);
-    expect(calcularDia(entrada({ habitos: [treino], marcacoes: [marca(treino, ONTEM)] })).percentual).toBe(0);
+    // RF-88: meta 5, 1 feito; faltam 4 e restam 5 dias depois (sobra folga): fica fora do percentual
+    expect(calcularDia(entrada({ habitos: [treino], marcacoes: [marca(treino, ONTEM)] })).percentual).toBeNull();
   });
 });
 
@@ -329,10 +330,9 @@ describe('RF-87 · semanal com meta batida sai do percentual e ganha auréola', 
     expect(com.totalNoPercentual).toBe(sem.totalNoPercentual);
   });
 
-  it('T-87c: com 2 marcações antes, quarta ainda conta (0 se não feito)', () => {
-    const r = dia87(QUA, [SEG, TER]);
-    expect(c(r).entraNoPercentual).toBe(true);
-    expect(c(r).fracao).toBe(0);
+  it('T-87c: com 2 marcações antes, quarta feita conta 1; não feita fica fora (RF-88, sobra folga)', () => {
+    expect(c(dia87(QUA, [SEG, TER, QUA])).fracao).toBe(1);
+    expect(c(dia87(QUA, [SEG, TER])).entraNoPercentual).toBe(false);
   });
 
   it('T-87d: o dia que bate a meta (3ª marcação) ainda conta, valendo 1', () => {
@@ -341,12 +341,16 @@ describe('RF-87 · semanal com meta batida sai do percentual e ganha auréola', 
     expect(c(r).fracao).toBe(1);
   });
 
-  it('T-87e: desmarcar terça faz quinta voltar a entrar', () => {
-    expect(c(dia87(QUI, [SEG, QUA])).entraNoPercentual).toBe(true);
+  it('T-87e: desmarcar terça: a meta deixa de estar batida e quinta marcada volta a entrar', () => {
+    expect(c(dia87(QUI, [SEG, QUA])).entraNoPercentual).toBe(false); // RF-88: faltam 1 e sobra folga
+    expect(c(dia87(QUI, [SEG, QUA, QUI])).entraNoPercentual).toBe(true);
+    expect(c(dia87(QUI, [SEG, QUA, QUI])).fracao).toBe(1);
   });
 
-  it('T-87f: semana seguinte volta a entrar', () => {
-    expect(c(dia87(SEG2, [SEG, TER, QUA, QUI])).entraNoPercentual).toBe(true);
+  it('T-87f: semana seguinte começa do zero: marcar na segunda entra valendo 1', () => {
+    const r = dia87(SEG2, [SEG, TER, QUA, QUI, SEG2]);
+    expect(c(r).entraNoPercentual).toBe(true);
+    expect(c(r).fracao).toBe(1);
   });
 
   it('T-87g: semana começando no domingo', () => {
@@ -416,6 +420,94 @@ describe('RF-87 · semanal com meta batida sai do percentual e ganha auréola', 
 
   it('auréola do semanal não entra na contagem de metas superadas', () => {
     expect(dia87(QUI, [SEG, TER, QUA, QUI]).metasSuperadas).toBe(0);
+  });
+});
+
+describe('RF-88 · semanal só pesa quando feito ou quando a meta está ameaçada', () => {
+  const SEG = '2026-11-09', TER = '2026-11-10', QUA = '2026-11-11', QUI = '2026-11-12';
+  const SEX = '2026-11-13', SAB = '2026-11-14', DOM = '2026-11-15';
+  const cardio = habito({ tipo: 'semanal', meta: 3 });
+  const outro = habito({ tipo: 'conclusao' });
+  const dia88 = (data: string, marcadas: string[], extra: Partial<EntradaDia> = {}) =>
+    calcularDia({
+      data, hoje: '2026-11-30', habitos: [cardio, outro], registros: [],
+      marcacoes: marcadas.map((d) => marca(cardio, d)), ...extra,
+    });
+  const c = (r: ReturnType<typeof dia88>) => r.habitos[0];
+
+  it('T-88a: nada feito; segunda a quinta ficam fora do percentual', () => {
+    for (const d of [SEG, TER, QUA, QUI]) {
+      const r = dia88(d, []);
+      expect(c(r).entraNoPercentual, d).toBe(false);
+      expect(r.totalNoPercentual, d).toBe(1);
+    }
+  });
+
+  it('T-88b: nada feito; sexta, sábado e domingo entram valendo 0', () => {
+    for (const d of [SEX, SAB, DOM]) {
+      expect(c(dia88(d, [])).entraNoPercentual, d).toBe(true);
+      expect(c(dia88(d, [])).fracao, d).toBe(0);
+    }
+  });
+
+  it('T-88c: marcar na sexta vale 1; sábado e domingo seguem entrando (faltam 2, sem folga)', () => {
+    expect(c(dia88(SEX, [SEX])).fracao).toBe(1);
+    for (const d of [SAB, DOM]) expect(c(dia88(d, [SEX])).entraNoPercentual, d).toBe(true);
+  });
+
+  it('T-88d: feito na segunda sempre entra, valendo 1', () => {
+    const r = dia88(SEG, [SEG]);
+    expect(c(r).entraNoPercentual).toBe(true);
+    expect(c(r).fracao).toBe(1);
+  });
+
+  it('T-88e: seg e ter feitos; quarta não feita fica fora', () => {
+    expect(c(dia88(QUA, [SEG, TER])).entraNoPercentual).toBe(false);
+  });
+
+  it('T-88f: só segunda feita; sábado não feito entra com 0 (faltam 2, resta 1 dia)', () => {
+    expect(c(dia88(SAB, [SEG])).entraNoPercentual).toBe(true);
+    expect(c(dia88(SAB, [SEG])).fracao).toBe(0);
+    expect(c(dia88(SEX, [SEG])).entraNoPercentual).toBe(false);
+  });
+
+  it('T-88g: outros feitos e semanal neutro = completo, 100%', () => {
+    const r = dia88(TER, [], { marcacoes: [marca(outro, TER)] });
+    expect(r.estado).toBe('completo');
+    expect(r.percentual).toBe(100);
+  });
+
+  it('T-88h: único hábito neutro = descanso, sem percentual', () => {
+    const r = calcularDia({ data: TER, hoje: '2026-11-30', habitos: [cardio], registros: [], marcacoes: [] });
+    expect(r.estado).toBe('descanso');
+    expect(r.percentual).toBeNull();
+  });
+
+  it('T-88i: com "entra no percentual" desligado, nunca entra', () => {
+    const off = habito({ tipo: 'semanal', meta: 3, entra: false });
+    const r = calcularDia({ data: SAB, hoje: '2026-11-30', habitos: [off, outro], registros: [], marcacoes: [] });
+    expect(r.habitos[0].entraNoPercentual).toBe(false);
+  });
+
+  it('T-88j: semana começando no domingo (dom 08/11 a sáb 14/11)', () => {
+    // meta 3, nada feito: quinta (restam sex e sáb = 2 < 3) já entra; quarta (restam 3) ainda não
+    expect(c(dia88(QUA, [], { inicioSemana: 0 })).entraNoPercentual).toBe(false);
+    expect(c(dia88(QUI, [], { inicioSemana: 0 })).entraNoPercentual).toBe(true);
+  });
+
+  it('T-88k: data final no meio da semana reduz a folga', () => {
+    const ate = habito({ tipo: 'semanal', meta: 3, dataFinal: QUA });
+    // sem marcações: terça (resta só a quarta, 1 dia < 3) já entra; segunda (restam 2 < 3) também
+    const seg = calcularDia({ data: SEG, hoje: '2026-11-30', habitos: [ate, outro], registros: [], marcacoes: [] });
+    expect(seg.habitos[0].entraNoPercentual).toBe(true);
+  });
+
+  it('T-88l: semana passada é recalculada sem mexer nos registros', () => {
+    const marcacoes = [marca(cardio, SEG)];
+    const antes = JSON.stringify(marcacoes);
+    const r = dia88(TER, [SEG], { hoje: '2026-11-30', marcacoes });
+    expect(c(r).entraNoPercentual).toBe(false);
+    expect(JSON.stringify(marcacoes)).toBe(antes);
   });
 });
 
